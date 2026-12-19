@@ -11,13 +11,18 @@ class Game {
   status = Game.STATUSES.idle;
   state;
   round = 0;
-  rowLength = 4;
-  colLength = 4;
+  size = 4;
   startBlockCount = 2;
   score = 0;
   maxScore = 2048;
   lastMoveKey = null;
-  isBloksChanged = true;
+  isBlocksChanged = true;
+  newBlocks = [];
+  mergedBlocks = [];
+
+  static coordKey(row, col) {
+    return `${row}-${col}`;
+  }
 
   gameUI = {
     gameField: null,
@@ -42,6 +47,13 @@ class Game {
    * initial state.
    */
   constructor(initialState = null, gameUI = {}) {
+    initialState = [
+      [2, 2, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ];
+
     if (initialState) {
       this.state = initialState;
     } else {
@@ -52,103 +64,134 @@ class Game {
   }
 
   resetState() {
-    this.state = [
-      [0, 0, 0, 0],
-      [0, 0, 0, 0],
-      [0, 0, 0, 0],
-      [0, 0, 0, 0],
-    ];
+    const { size } = this;
+    this.state = Array.from({ length: this.size }, () => Array(size).fill(0));
   }
 
   showState() {
-    this.gameUI.gameScore.textContent = this.score;
+    const { gameUI, score, state, size, newBlocks, mergedBlocks } = this;
 
-    for (let rowIndex = 0; rowIndex < this.rowLength; rowIndex++) {
-      for (let colIndex = 0; colIndex < this.colLength; colIndex++) {
+    const getClasses = (row, coll, classes = []) => {
+      const cellKey = Game.coordKey(row, coll);
+
+      if (newBlocks.includes(cellKey)) {
+        classes.push('field-cell--new');
+      }
+
+      if (mergedBlocks.includes(cellKey)) {
+        classes.push('field-cell--join');
+      }
+
+      return classes.join(' ');
+    };
+
+    gameUI.gameScore.textContent = score;
+
+    for (let rowIndex = 0; rowIndex < size; rowIndex++) {
+      for (let colIndex = 0; colIndex < size; colIndex++) {
         const block =
           this.gameUI.gameField.children[rowIndex].children[colIndex];
-        const value = this.state[rowIndex][colIndex];
+        const value = state[rowIndex][colIndex];
 
-        if (!value) {
-          block.className = 'field-cell';
-          block.textContent = '';
-          continue;
-        }
-        block.textContent = value;
-
-        block.className = ['field-cell', 'field-cell--' + value].join(' ');
-
-        if (typeof value === 'object' && value.gameRound === this.round) {
-          block.classList.add('field-cell--join');
-        }
-
-        if (typeof value === 'object' && value.newNumber === this.round) {
-          block.classList.add('field-cell--new');
-        }
+        block.textContent = value || '';
+        block.className = value
+          ? getClasses(rowIndex, colIndex, [
+              'field-cell',
+              'field-cell--' + value,
+            ])
+          : 'field-cell';
       }
     }
   }
 
   // #region MOVE
 
-  moveLeft() {
-    const acs = false;
+  // slideBlocksLeft(acs = true) {
+  //   this.sortBlocks(acs);
+  //   this.joinBlocks(acs);
+  //   this.sortBlocks(acs);
+  // }
 
-    this.round++;
-    this.sortBlocks(acs);
-    this.joinBlocks(acs);
-    this.sortBlocks(acs);
+  getCoordAt(direction, rowIndex, colIndex) {
+    switch (direction) {
+      case Game.moveKeys.left:
+        return [rowIndex, colIndex];
 
-    if (this.canMove(Game.moveKeys.ArrowLeft)) {
-      this.addBlock();
+      case Game.moveKeys.right:
+        return [rowIndex, this.size - 1 - colIndex];
+
+      case Game.moveKeys.up:
+        return [colIndex, rowIndex];
+
+      case Game.moveKeys.down:
+        return [this.size - 1 - colIndex, rowIndex];
     }
+  }
+
+  slideBlocksLeft(row) {
+    const size = row.length;
+    const rowMergedBlocks = [];
+    let newRow = row.filter(Boolean);
+
+    for (let i = 0; i < newRow.length; i++) {
+      if (newRow[i] === newRow[i + 1]) {
+        newRow[i] *= 2;
+        newRow.splice(i + 1, 1);
+        rowMergedBlocks.push(i);
+      }
+    }
+
+    newRow = newRow.concat(Array(Math.max(0, size - newRow.length)).fill(0));
+
+    return { newRow, rowMergedBlocks };
+  }
+
+  slideBlocks(direction) {
+    const { state, mergedBlocks, slideBlocksLeft } = this;
+
+    mergedBlocks.length = 0;
+    for (let rowIndex = 0; rowIndex < this.size; rowIndex++) {
+      const coords = Array.from({ length: this.size }, (_, colIndex) =>
+        this.getCoordAt(direction, rowIndex, colIndex),
+      );
+      const { newRow, rowMergedBlocks } = slideBlocksLeft(
+        coords.map(([row, col]) => this.state[row][col]),
+      );
+
+      newRow.forEach((value, colIndex) => {
+        const [row, col] = coords[colIndex];
+        this.state[row][col] = value;
+      });
+
+      rowMergedBlocks.forEach((colIndex) => {
+        const [row, col] = coords[colIndex];
+        mergedBlocks.push(Game.coordKey(row, col));
+      });
+    }
+  }
+
+  move(direction) {
+    this.round++;
+    this.slideBlocks(direction);
+    this.newBlocks.length = 0;
+    this.addBlock();
     this.showState();
+  }
+
+  moveLeft() {
+    this.move(Game.moveKeys.left);
   }
 
   moveRight() {
-    const acs = true;
-
-    this.round++;
-    this.sortBlocks(acs);
-    this.joinBlocks(acs);
-    this.sortBlocks(acs);
-
-    if (this.canMove(Game.moveKeys.ArrowRight)) {
-      this.addBlock();
-    }
-    this.showState();
+    this.move(Game.moveKeys.right);
   }
 
   moveUp() {
-    const acs = false;
-
-    this.round++;
-    this.transposeState();
-    this.sortBlocks(acs);
-    this.joinBlocks(acs);
-    this.sortBlocks(acs);
-
-    if (this.canMove(Game.moveKeys.ArrowUp)) {
-      this.addBlock();
-    }
-    this.transposeState();
-    this.showState();
+    this.move(Game.moveKeys.up);
   }
 
   moveDown() {
-    const acs = true;
-
-    this.round++;
-    this.transposeState();
-    this.sortBlocks(acs);
-    this.joinBlocks(acs);
-    this.sortBlocks(acs);
-
-    if (this.canMove(Game.moveKeys.ArrowDown)) {
-      this.addBlock();
-    }
-    this.transposeState();
-    this.showState();
+    this.move(Game.moveKeys.down);
   }
   // #endregion
 
@@ -214,10 +257,11 @@ class Game {
   };
 
   moveKeyHandler = (e) => {
-    if (
-      !(e.key && e.key in Game.moveKeys) ||
-      this.getStatus() !== Game.STATUSES.playing
-    ) {
+    if (this.getStatus() !== Game.STATUSES.playing) {
+      return;
+    }
+
+    if (!Object.values(Game.moveKeys).includes(e.key)) {
       return;
     }
 
@@ -225,19 +269,19 @@ class Game {
 
     e.preventDefault();
 
-    this.isBloksChanged = false;
+    this.isBlocksChanged = false;
 
     switch (e.key) {
-      case Game.moveKeys.ArrowLeft:
+      case Game.moveKeys.left:
         this.moveLeft();
         break;
-      case Game.moveKeys.ArrowRight:
+      case Game.moveKeys.right:
         this.moveRight();
         break;
-      case Game.moveKeys.ArrowUp:
+      case Game.moveKeys.up:
         this.moveUp();
         break;
-      case Game.moveKeys.ArrowDown:
+      case Game.moveKeys.down:
         this.moveDown();
         break;
     }
@@ -250,7 +294,8 @@ class Game {
 
   canMove = (key) => {
     const result =
-      this.isBloksChanged || (!this.isBloksChanged && this.lastMoveKey !== key);
+      this.isBlocksChanged ||
+      (!this.isBlocksChanged && this.lastMoveKey !== key);
 
     if (result) {
       this.lastMoveKey = key;
@@ -259,58 +304,38 @@ class Game {
     return result;
   };
 
-  addBlock = () => {
-    const freeRows = [];
+  addBlock() {
+    const { state, getNewBlockValue, newBlocks } = this;
+    const zeroBlocks = [];
 
-    for (const stateRow in this.state) {
-      if (this.state[stateRow].some((block) => block === 0)) {
-        freeRows.push(stateRow);
-      }
-    }
+    state.forEach((row, rowIndex) =>
+      row.forEach((val, colIndex) => {
+        if (!val) {
+          zeroBlocks.push([rowIndex, colIndex]);
+        }
+      }),
+    );
 
-    if (freeRows.length === 0) {
-      if (!this.canMakeMove()) {
-        this.setGameStatus(Game.STATUSES.lose);
-      }
-
+    if (zeroBlocks.length === 0) {
       return;
     }
 
-    const freeRowPosition =
-      freeRows.length === 1 ? 0 : Math.floor(Math.random() * freeRows.length);
+    const newBlockIndex = Math.floor(Math.random() * zeroBlocks.length);
+    const [row, col] = zeroBlocks[newBlockIndex];
 
-    const row = this.state[freeRows[freeRowPosition]];
-    const freeSpace = row.filter((num) => num === 0).length;
-
-    if (freeSpace) {
-      const blockPosition =
-        freeSpace === 0 ? 1 : Math.floor(Math.random() * freeSpace);
-      let freeIndex = 0;
-
-      for (const index in row) {
-        if (row[index]) {
-          continue;
-        }
-
-        if (freeIndex === blockPosition) {
-          row[index] = this.newBlockValue();
-          row[index].newNumber = this.round;
-          break;
-        }
-        freeIndex++;
-      }
-    }
-  };
+    state[row][col] = getNewBlockValue();
+    newBlocks.push(Game.coordKey(row, col));
+  }
 
   sortBlocks = (acs = true) => {
     const setChanged = (value) => {
       if (value === -1) {
-        this.isBloksChanged = true;
+        this.isBlocksChanged = true;
       }
     };
 
     const sortAsc = (a, b) => {
-      const result = Boolean(a) * 1 - Boolean(b) * 1;
+      const result = +Boolean(a) - +Boolean(b);
 
       setChanged(result);
 
@@ -318,7 +343,7 @@ class Game {
     };
 
     const sortDesc = (a, b) => {
-      const result = Boolean(b) * 1 - Boolean(a) * 1;
+      const result = +Boolean(b) - +Boolean(a);
 
       setChanged(result);
 
@@ -359,33 +384,31 @@ class Game {
     }
   };
 
-  newBlockValue() {
-    const value = Math.random() < 0.9 ? 2 : 4;
-
-    return new Number(value);
+  getNewBlockValue() {
+    return Math.random() < 0.9 ? 2 : 4;
   }
 
   transposeState() {
     const newState = [];
 
-    for (let col = 0; col < this.colLength; col++) {
+    for (let col = 0; col < this.size; col++) {
       const newRow = [];
 
       newState.push(newRow);
 
-      for (let row = 0; row < this.rowLength; row++) {
+      for (let row = 0; row < this.size; row++) {
         newRow.push(this.state[row][col]);
       }
     }
     this.state = newState;
-    [this.rowLength, this.colLength] = [this.colLength, this.rowLength];
+    [this.size, this.size] = [this.size, this.size];
     this.isTranspose = !this.isTranspose;
   }
 
   canMakeMove() {
     const stateHavePairs = () => {
       for (const row of this.state) {
-        for (let column = 0; column < this.colLength - 1; column++) {
+        for (let column = 0; column < this.size - 1; column++) {
           if (Number(row[column]) === Number(row[column + 1])) {
             return true;
           }
@@ -440,10 +463,10 @@ Game.STATUSES = {
 };
 
 Game.moveKeys = {
-  ArrowLeft: 'ArrowLeft',
-  ArrowRight: 'ArrowRight',
-  ArrowUp: 'ArrowUp',
-  ArrowDown: 'ArrowDown',
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
 };
 
 module.exports = Game;
